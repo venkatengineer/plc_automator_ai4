@@ -102,6 +102,7 @@ class ProjectManager:
         *,
         family: str = "UNKNOWN",
         model: str | None = None,
+        firmware: str = "",
         author: str = "",
         description: str = "",
         overwrite: bool = False,
@@ -111,7 +112,7 @@ class ProjectManager:
         project_name = self.validate_identifier(
             name if name is not None else root.name, label="Project name"
         )
-        profile = self._registry.get_profile(family)
+        profile = self._registry.get_profile(family, model)
 
         manifest_path = root / "project.json"
         if manifest_path.exists() and not overwrite:
@@ -124,16 +125,13 @@ class ProjectManager:
             (root / dirname).mkdir(parents=True, exist_ok=True)
 
         hw_model = model.strip() if model and model.strip() else profile.model
-        hw_notes = (
-            profile.description
-            if profile.is_unknown
-            else f"{profile.description} Model specification is unverified."
-        )
+        hw_notes = profile.description
         hw_ref = HardwareTargetRef(
             manufacturer=profile.manufacturer,
             ispsoft_version=profile.ispsoft_reference,
             family=profile.family.value,
             model=hw_model,
+            firmware=firmware.strip(),
             verified=profile.profile_verified,
             notes=hw_notes,
         )
@@ -196,7 +194,9 @@ class ProjectManager:
             ) from exc
 
         try:
-            profile = self._registry.get_profile(config.hardware.family)
+            profile = self._registry.get_profile(
+                config.hardware.family, config.hardware.model
+            )
         except ValueError:
             profile = self._registry.get_profile("UNKNOWN")
 
@@ -236,13 +236,16 @@ class ProjectManager:
         project_dir: Path | str,
         family: str,
         model: str | None = None,
+        firmware: str | None = None,
     ) -> LoadedProject:
-        """Reload project, update hardware family/model, and persist configuration."""
+        """Reload project, update hardware family/model/firmware, and persist configuration."""
         project = self.load_project(project_dir)
-        profile = self._registry.get_profile(family)
+        profile = self._registry.get_profile(family, model)
         hw = project.config.hardware
         hw.family = profile.family.value
         hw.model = model.strip() if model and model.strip() else profile.model
+        if firmware is not None:
+            hw.firmware = firmware.strip()
         hw.verified = profile.profile_verified
         hw.notes = profile.description
         project.hardware_profile = profile

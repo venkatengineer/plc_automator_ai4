@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from deltaforge.hardware.profiles import get_default_registry
 from deltaforge.models.project import ProgramFormat
 
 
@@ -141,14 +142,19 @@ class NewProgramDialog(QDialog):
 
 
 class HardwareTargetDialog(QDialog):
-    """Modal dialog for updating the project's Delta PLC hardware family/model."""
+    """Modal dialog for selecting Delta PLC family, exact CPU model, and firmware."""
 
     def __init__(
-        self, current_family: str, current_model: str, parent: QWidget | None = None
+        self,
+        current_family: str,
+        current_model: str,
+        current_firmware: str = "",
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Configure Hardware Target")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(500)
+        self._registry = get_default_registry()
 
         self.family_combo = QComboBox()
         self.family_combo.addItems(["UNKNOWN", "DVP", "AS", "AH"])
@@ -156,18 +162,24 @@ class HardwareTargetDialog(QDialog):
         if idx >= 0:
             self.family_combo.setCurrentIndex(idx)
 
-        self.model_edit = QLineEdit(current_model)
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+
+        self.firmware_edit = QLineEdit(current_firmware)
+        self.firmware_edit.setPlaceholderText("Optional firmware version (e.g. 2.8, 3.0)")
+
+        self._status_label = QLabel("-")
+        self._status_label.setWordWrap(True)
+        self._evidence_label = QLabel("-")
+        self._evidence_label.setWordWrap(True)
+        self._evidence_label.setStyleSheet("color: #334155; font-size: 8.5pt;")
 
         form = QFormLayout()
         form.addRow("PLC Family:", self.family_combo)
-        form.addRow("CPU Model:", self.model_edit)
-
-        warning = QLabel(
-            "Note: Family profiles are unverified placeholders until Milestone 5. "
-            "Always confirm exact device ranges against official Delta manuals."
-        )
-        warning.setWordWrap(True)
-        warning.setStyleSheet("color: #92400e; font-size: 8.5pt;")
+        form.addRow("CPU Model:", self.model_combo)
+        form.addRow("Firmware Version:", self.firmware_edit)
+        form.addRow("Verification Status:", self._status_label)
+        form.addRow("Documentation Evidence:", self._evidence_label)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -177,8 +189,60 @@ class HardwareTargetDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        layout.addWidget(warning)
         layout.addWidget(buttons)
 
-    def values(self) -> tuple[str, str]:
-        return self.family_combo.currentText(), self.model_edit.text().strip()
+        self.family_combo.currentTextChanged.connect(self._populate_models_for_family)
+        self.model_combo.currentTextChanged.connect(self._refresh_profile_preview)
+
+        self._populate_models_for_family(self.family_combo.currentText(), current_model)
+
+    def _populate_models_for_family(
+        self, family: str, initial_model: str | None = None
+    ) -> None:
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        if family == "UNKNOWN":
+            self.model_combo.addItem("UNKNOWN")
+        else:
+            for cpu in self._registry.list_cpu_profiles(family):
+                self.model_combo.addItem(cpu.model)
+            generic = self._registry.get_profile(family)
+            self.model_combo.addItem(generic.model)
+
+        target_text = (initial_model or "").strip()
+        if target_text:
+            found = self.model_combo.findText(target_text)
+            if found >= 0:
+                self.model_combo.setCurrentIndex(found)
+            else:
+                self.model_combo.setEditText(target_text)
+        self.model_combo.blockSignals(False)
+        self._refresh_profile_preview()
+
+    def _refresh_profile_preview(self) -> None:
+        family = self.family_combo.currentText()
+        model = self.model_combo.currentText().strip()
+        profile = self._registry.get_profile(family, model or None)
+        status = profile.verification_status.value
+        if profile.profile_verified:
+            self._status_label.setText(f"{status} (Official manual profile)")
+            self._status_label.setStyleSheet("color: #0f766e; font-weight: 600;")
+        else:
+            self._status_label.setText(f"{status} (Unverified / placeholder)")
+            self._status_label.setStyleSheet("color: #b45309; font-weight: 600;")
+
+        if profile.provenance:
+            self._evidence_label.setText(
+                "\n".join(p.format_citation() for p in profile.provenance)
+            )
+        else:
+            self._evidence_label.setText(
+                "No verified official Delta manual attached to this selection."
+            )
+
+    def values(self) -> tuple[str, str, str]:
+        return (
+            self.family_combo.currentText(),
+            self.model_combo.currentText().strip(),
+            self.firmware_edit.text().strip(),
+        )

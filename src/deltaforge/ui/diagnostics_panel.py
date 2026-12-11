@@ -70,6 +70,10 @@ class DiagnosticsPanel(QWidget):
 
             sev_item.setData(Qt.ItemDataRole.UserRole, (file_str, line_num, col_num))
 
+            msg_item = QTableWidgetItem(diag.message)
+            if diag.evidence:
+                msg_item.setToolTip(f"Evidence: {diag.evidence}")
+
             self._table.setItem(row, 0, sev_item)
             self._table.setItem(row, 1, QTableWidgetItem(diag.code))
             self._table.setItem(row, 2, QTableWidgetItem(diag.category.value))
@@ -77,7 +81,7 @@ class DiagnosticsPanel(QWidget):
             self._table.setItem(
                 row, 4, QTableWidgetItem(str(diag.line) if diag.line else "-")
             )
-            self._table.setItem(row, 5, QTableWidgetItem(diag.message))
+            self._table.setItem(row, 5, msg_item)
 
         self._tabs.setTabText(
             0,

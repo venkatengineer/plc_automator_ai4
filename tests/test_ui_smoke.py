@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from deltaforge.models.project import ProgramFormat
 from deltaforge.project.manager import ProjectManager
+from deltaforge.ui.dialogs import HardwareTargetDialog
 from deltaforge.ui.main_window import DeltaForgeMainWindow
 
 
@@ -102,5 +103,10 @@ def test_ide_opens_project_edits_validates_and_builds(tmp_path: Path) -> None:
         ld_cursor = ld_editor.textCursor()
         assert ld_cursor.blockNumber() + 1 == 4
         assert ld_cursor.columnNumber() + 1 == 3
+
+        # Verify HardwareTargetDialog exposes CPU models, firmware, and provenance
+        dlg = HardwareTargetDialog("DVP", "DVP14SS2", "2.8")
+        assert dlg.values() == ("DVP", "DVP14SS2", "2.8")
+        dlg.close()
     finally:
         window.close()

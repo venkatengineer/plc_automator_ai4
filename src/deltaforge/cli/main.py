@@ -37,12 +37,14 @@ def _emit(payload: dict[str, Any], as_json: bool, text_lines: list[str]) -> None
 def _format_report_lines(report: DiagnosticReport) -> list[str]:
     lines = [
         f"Project: {report.project_name}",
-        f"Target:  {report.hardware_family} ({report.hardware_model})",
+        f"Target:  {report.hardware_family} ({report.hardware_model}) "
+        f"[status={report.hardware_verification_status}]",
         f"Status:  {'VALID' if report.is_valid else 'INVALID'} "
         f"(errors={report.error_count}, warnings={report.warning_count}, info={report.info_count})",
         f"Checks:  structure_valid={report.structure_valid}, "
         f"syntax_checked={report.syntax_checked}, "
-        f"hardware_verified={report.hardware_verified}",
+        f"hardware_verified={report.hardware_verified}, "
+        f"instruction_verified={report.instruction_compatibility_verified}",
     ]
     if report.diagnostics:
         lines.append("")
@@ -55,9 +57,12 @@ def _format_report_lines(report: DiagnosticReport) -> list[str]:
                     if diag.column:
                         loc += f":{diag.column}"
                 loc += "]"
+            cpu = f" (CPU={diag.cpu_model})" if diag.cpu_model else ""
             lines.append(
-                f"  {diag.severity.value.upper():7s} {diag.code} ({diag.category.value}){loc}: {diag.message}"
+                f"  {diag.severity.value.upper():7s} {diag.code} ({diag.category.value}){loc}{cpu}: {diag.message}"
             )
+            if diag.evidence:
+                lines.append(f"          evidence: {diag.evidence}")
             if diag.hint:
                 lines.append(f"          hint: {diag.hint}")
     lines.append("")
@@ -76,6 +81,7 @@ def _cmd_init(args: argparse.Namespace, manager: ProjectManager) -> int:
         name=args.project_name,
         family=args.family,
         model=args.model,
+        firmware=args.firmware,
         author=args.author,
         description=args.description,
         overwrite=args.overwrite,
@@ -141,6 +147,7 @@ def _cmd_program_add(args: argparse.Namespace, manager: ProjectManager) -> int:
 def _cmd_devices_list(args: argparse.Namespace, manager: ProjectManager) -> int:
     registry = get_default_registry()
     profiles = registry.list_profiles()
+    cpu_profiles = registry.list_cpu_profiles()
 
     project_target: dict[str, Any] | None = None
     declared_devices: list[dict[str, Any]] = []
@@ -155,6 +162,7 @@ def _cmd_devices_list(args: argparse.Namespace, manager: ProjectManager) -> int:
         "project_target": project_target,
         "declared_variables": declared_devices,
         "available_profiles": [p.to_dict() for p in profiles],
+        "cpu_profiles": [p.to_dict() for p in cpu_profiles],
     }
 
     lines: list[str] = []
@@ -169,16 +177,19 @@ def _cmd_devices_list(args: argparse.Namespace, manager: ProjectManager) -> int:
             lines.append(f"  - {var['name']} : {var['data_type']} (device={dev})")
         lines.append("")
 
-    lines.append("Registered Delta Hardware Profiles:")
+    lines.append("Registered Delta Family Profiles:")
     for prof in profiles:
         lines.append(
-            f"  - {prof.family.value:7s} | model={prof.model} | verified={prof.profile_verified}"
+            f"  - {prof.family.value:7s} | model={prof.model} | status={prof.verification_status.value}"
         )
-        if prof.device_classes:
-            prefixes = ", ".join(dc.prefix for dc in prof.device_classes)
-            lines.append(f"    device classes (ranges unverified): {prefixes}")
-        else:
-            lines.append("    device classes: none (explicit UNKNOWN target)")
+
+    lines.append("")
+    lines.append("Registered Specific CPU Model Profiles:")
+    for cpu in cpu_profiles:
+        lines.append(
+            f"  - {cpu.family.value:4s} | {cpu.model:12s} | status={cpu.verification_status.value} "
+            f"| devices={len(cpu.device_classes)} | instructions={len(cpu.supported_instructions)}"
+        )
     _emit(payload, args.json, lines)
     return EXIT_OK
 
@@ -272,7 +283,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["UNKNOWN", "DVP", "AS", "AH"],
         help="Delta PLC hardware family (default: UNKNOWN).",
     )
-    p_init.add_argument("--model", default=None, help="Optional CPU model label.")
+    p_init.add_argument("--model", default=None, help="Optional CPU model (e.g. DVP14SS2, AS332T-A).")
+    p_init.add_argument("--firmware", default="", help="Optional CPU firmware version.")
     p_init.add_argument("--author", default="", help="Project author.")
     p_init.add_argument("--description", default="", help="Project description.")
     p_init.add_argument(

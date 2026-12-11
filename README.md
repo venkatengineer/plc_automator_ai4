@@ -4,16 +4,17 @@
 
 > **Safety Notice:** DeltaForge never performs automatic PLC downloads, never fabricates `.isp` project files, and strictly separates structural/syntax validation from hardware compatibility verification. Qualified engineering review is required before deploying any generated or edited logic to a physical machine.
 
-## Current Status — Milestone 4: Graphical Ladder Logic Editor
+## Current Status — Milestone 5: Evidence-Based Delta PLC Compatibility Layer
 
-Implemented across Milestones 1–4:
+Implemented across Milestones 1–5:
 - **Project Management:** Git-compatible workspaces (`project.json`, `AGENTS.md`, `programs/`, `variables/`, `hardware/`, `build/`, `reports/`).
 - **Structured Text (ST) (`deltaforge.st`):** Lark parser, AST, lowering, highlighting, autocomplete, and diagnostics.
-- **Ladder Logic DSL & Bidirectional Serializer (`deltaforge.ladder`):** Lark parser, topology validation, IR lowering, and lossless `ProgramIR`/`NetworkIR` -> `.ldsl` serialization (see [docs/LADDER_DSL.md](docs/LADDER_DSL.md)).
-- **Graphical Ladder Logic Editor (`deltaforge.ui.ladder_*`):** PySide6 `QGraphicsScene`/`QGraphicsView` drafting canvas (power rails, rungs, NO/NC contacts, OUT/SET/RESET coils, parallel/nested branches, timers, counters, instruction blocks), `QUndoStack` Undo/Redo, properties inspector, and bidirectional synchronization with the Text Ladder DSL editor inside `.ldsl` tabs.
-- **Shared IR Schema:** JSON-serializable `ProjectIR` / `ProgramIR` preserving ST statements and Ladder `NetworkIR` without flattening parallel branches.
-- **Hardware Compatibility Layer:** Explicit `UNKNOWN` default profile plus unverified `DVP`, `AS`, and `AH` placeholders (zero fabricated device ranges).
-- **Validation, Build, Export & CLI (`deltaforge`):** Machine-readable `--json` diagnostics, exit codes (`0`, `1`, `2`), non-executable IR builds (`build/project_ir.json`), and clearly labelled source bundles.
+- **Ladder Logic DSL & Graphical Editor (`deltaforge.ladder`, `deltaforge.ui.ladder_*`):** Lark parser, topology validation, IR lowering, lossless IR->DSL serialization, PySide6 drafting canvas, `QUndoStack` Undo/Redo, properties panel, and bidirectional Text <-> Graphical synchronization.
+- **Evidence-Based Delta Hardware Profiles (`deltaforge.hardware`):**
+  - Explicit `UNKNOWN` and unverified family placeholders (`DVP-GENERIC-UNVERIFIED`, `AS-GENERIC-UNVERIFIED`, `AH-GENERIC-UNVERIFIED`).
+  - Official-manual verified CPU profiles (`DVP14SS2`, `DVP16ES2`, `AS332T-A`) with provenance citations, addressing rules (`octal`, `decimal`, `module.bit`), read-only restrictions, instruction operand/firmware rules, and timer/counter specifications.
+  - Catalog-only partially verified profile (`AHCPU530-EN`) keeping detailed device ranges and instructions explicitly unverified.
+- **Validation, Build, Export & CLI (`deltaforge`):** Separates `structure_valid`, `syntax_checked`, `hardware_verified`, `instruction_compatibility_verified`, and `engineering_review_required`, emitting machine-readable `--json` diagnostics with documentation provenance.
 
 ## Installation
 
@@ -81,6 +82,6 @@ pytest
 2. **Milestone 2 (Complete):** Structured Text (ST) Lark grammar, AST, ST-to-IR lowering, syntax highlighting, autocomplete, error indicators, and CLI/IDE diagnostics.
 3. **Milestone 3 (Complete):** Ladder Logic DSL grammar, Lark parser, topology validation, series/parallel/nested branches, SET/RESET, timers/counters, IR lowering, and `.ldsl` editor highlighting/autocomplete.
 4. **Milestone 4 (Complete):** Bidirectional IR-to-DSL serializer, PySide6 graphical Ladder canvas, `QUndoStack` Undo/Redo, properties panel, and Text <-> Graphical synchronization.
-5. **Milestone 5 (Next):** Verified Delta DVP/AS/AH CPU-model device ranges and instruction validation.
-6. **Milestone 6:** End-to-end AI coding agent workflows and modification review reports.
+5. **Milestone 5 (Complete):** Evidence-based Delta CPU profiles (`DVP14SS2`, `DVP16ES2`, `AS332T-A`, partial `AHCPU530-EN`), provenance metadata, addressing/range/instruction/timer/counter validation, and IDE target selector.
+6. **Milestone 6 (Next):** End-to-end AI coding agent workflows, automated validation loops, and change review reports.
 7. **Milestone 7:** ISPSoft 3.24 format investigation and verified import/export interoperability.

@@ -65,6 +65,7 @@ class HardwareTargetRef:
     ispsoft_version: str = "3.24"
     family: str = "UNKNOWN"
     model: str = "UNKNOWN"
+    firmware: str = ""
     verified: bool = False
     notes: str = (
         "PLC model not yet identified. Do not assume device ranges or "
@@ -77,6 +78,7 @@ class HardwareTargetRef:
             "ispsoft_version": self.ispsoft_version,
             "family": self.family,
             "model": self.model,
+            "firmware": self.firmware,
             "verified": self.verified,
             "notes": self.notes,
         }
@@ -88,6 +90,7 @@ class HardwareTargetRef:
             ispsoft_version=str(data.get("ispsoft_version", "3.24")),
             family=str(data.get("family", "UNKNOWN")),
             model=str(data.get("model", "UNKNOWN")),
+            firmware=str(data.get("firmware", "")),
             verified=bool(data.get("verified", False)),
             notes=str(data.get("notes", "")),
         )

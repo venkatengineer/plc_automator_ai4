@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from deltaforge.hardware.base import HardwareProfile
 from deltaforge.hardware.profiles import HardwareRegistry, get_default_registry
+from deltaforge.hardware.validator import HardwareCompatibilityValidator
 from deltaforge.ladder.ast_nodes import (
     BranchNode,
     CoilNode,
@@ -16,7 +18,6 @@ from deltaforge.ladder.ast_nodes import (
     LadderProgramNode,
     TimerNode,
 )
-from deltaforge.ladder.lowering import is_explicit_device_address
 from deltaforge.ladder.parser import LadderParser
 from deltaforge.models.diagnostics import (
     Diagnostic,
@@ -24,6 +25,7 @@ from deltaforge.models.diagnostics import (
     DiagnosticReport,
     Severity,
 )
+from deltaforge.models.ir import CounterIR, TimerIR
 from deltaforge.models.project import ProgramFormat, ProjectConfig
 from deltaforge.project.manager import (
     PROJECT_DIRS,
@@ -42,11 +44,13 @@ class ValidationEngine:
         registry: HardwareRegistry | None = None,
         st_parser: STParser | None = None,
         ladder_parser: LadderParser | None = None,
+        hardware_validator: HardwareCompatibilityValidator | None = None,
     ) -> None:
         self._registry = registry or get_default_registry()
         self._manager = manager or ProjectManager(registry=self._registry)
         self._st_parser = st_parser or STParser()
         self._ladder_parser = ladder_parser or LadderParser()
+        self._hw_validator = hardware_validator or HardwareCompatibilityValidator()
 
     def validate_project(
         self,
@@ -119,15 +123,17 @@ class ValidationEngine:
             )
 
         # 2. Program files, ST/Ladder syntax parsing, and execution order checks
-        syntax_checked, hw_refs = self._check_programs(root, config, diagnostics)
+        syntax_checked, parsed_ladders = self._check_programs(root, config, diagnostics)
 
         # 3. Variable symbol files checks
         declared_vars = self._check_variable_files(root, config, diagnostics)
 
-        # 4. Hardware target compatibility checks (strictly separated from syntax)
-        hardware_verified = self._check_hardware(
-            config, declared_vars, hw_refs, diagnostics
-        )
+        # 4. Hardware & instruction compatibility checks (strictly separated from syntax)
+        (
+            hardware_verified,
+            instruction_verified,
+            hw_status,
+        ) = self._check_hardware(config, declared_vars, parsed_ladders, diagnostics)
 
         # 5. Safety & engineering review requirement
         diagnostics.append(
@@ -155,6 +161,8 @@ class ValidationEngine:
             structure_valid=structure_valid,
             syntax_checked=syntax_checked,
             hardware_verified=hardware_verified,
+            instruction_compatibility_verified=instruction_verified,
+            hardware_verification_status=hw_status,
         )
 
         if write_report:
@@ -183,7 +191,7 @@ class ValidationEngine:
 
     def _check_programs(
         self, root: Path, config: ProjectConfig, diagnostics: list[Diagnostic]
-    ) -> tuple[bool, list[tuple[str, str, int]]]:
+    ) -> tuple[bool, list[tuple[str, LadderProgramNode]]]:
         if not config.programs:
             diagnostics.append(
                 Diagnostic(
@@ -202,7 +210,7 @@ class ValidationEngine:
         st_errors = 0
         ldsl_parsed_ok = 0
         ldsl_errors = 0
-        hw_refs: list[tuple[str, str, int]] = []
+        parsed_ladders: list[tuple[str, LadderProgramNode]] = []
 
         for prog in config.programs:
             lower_name = prog.name.lower()
@@ -307,9 +315,7 @@ class ValidationEngine:
                 diagnostics.extend(ld_result.diagnostics)
                 if ld_result.success and ld_result.program is not None:
                     ldsl_parsed_ok += 1
-                    hw_refs.extend(
-                        self._collect_ladder_hw_refs(ld_result.program, prog.path)
-                    )
+                    parsed_ladders.append((prog.path, ld_result.program))
                 else:
                     ldsl_errors += 1
 
@@ -329,55 +335,7 @@ class ValidationEngine:
                 )
             )
 
-        return (total_ok > 0 and total_err == 0), hw_refs
-
-    def _collect_ladder_hw_refs(
-        self, program: LadderProgramNode, file_path: str
-    ) -> list[tuple[str, str, int]]:
-        refs: list[tuple[str, str, int]] = []
-
-        def _walk(nodes: list[LadderNode]) -> None:
-            for node in nodes:
-                if isinstance(node, (ContactNode, CoilNode)):
-                    if is_explicit_device_address(node.operand):
-                        refs.append(
-                            (
-                                file_path,
-                                f"device address '{node.operand}'",
-                                node.span.line,
-                            )
-                        )
-                elif isinstance(node, TimerNode):
-                    refs.append(
-                        (
-                            file_path,
-                            f"timer '{node.timer_type} {node.device}'",
-                            node.span.line,
-                        )
-                    )
-                elif isinstance(node, CounterNode):
-                    refs.append(
-                        (
-                            file_path,
-                            f"counter '{node.counter_type} {node.device}'",
-                            node.span.line,
-                        )
-                    )
-                elif isinstance(node, InstructionNode):
-                    refs.append(
-                        (
-                            file_path,
-                            f"instruction '{node.mnemonic}'",
-                            node.span.line,
-                        )
-                    )
-                elif isinstance(node, BranchNode):
-                    for leg in node.legs:
-                        _walk(leg.elements)
-
-        for net in program.networks:
-            _walk(net.elements)
-        return refs
+        return (total_ok > 0 and total_err == 0), parsed_ladders
 
     def _check_variable_files(
         self, root: Path, config: ProjectConfig, diagnostics: list[Diagnostic]
@@ -458,11 +416,13 @@ class ValidationEngine:
         self,
         config: ProjectConfig,
         declared_vars: list[dict],
-        hw_refs: list[tuple[str, str, int]],
+        parsed_ladders: list[tuple[str, LadderProgramNode]],
         diagnostics: list[Diagnostic],
-    ) -> bool:
+    ) -> tuple[bool, bool, str]:
         try:
-            profile = self._registry.get_profile(config.hardware.family)
+            profile = self._registry.get_profile(
+                config.hardware.family, config.hardware.model
+            )
         except ValueError as exc:
             diagnostics.append(
                 Diagnostic(
@@ -471,79 +431,213 @@ class ValidationEngine:
                     severity=Severity.ERROR,
                     category=DiagnosticCategory.HARDWARE,
                     file="project.json",
+                    cpu_model=config.hardware.model,
                 )
             )
-            return False
+            return False, False, "unsupported"
 
-        if profile.is_unknown:
-            diagnostics.append(
-                Diagnostic(
-                    code="DF-HW-001",
-                    message=(
-                        "PLC hardware target is UNKNOWN. Device address ranges and "
-                        "instruction compatibility cannot be verified."
-                    ),
-                    severity=Severity.WARNING,
-                    category=DiagnosticCategory.HARDWARE,
-                    file="hardware/target.json",
-                    hint="Identify the Delta DVP/AS/AH CPU model before hardware verification.",
-                )
-            )
-        elif not profile.profile_verified:
-            diagnostics.append(
-                Diagnostic(
-                    code="DF-HW-002",
-                    message=(
-                        f"Hardware profile '{profile.family.value}' ({profile.model}) is an "
-                        "unverified family placeholder. CPU-specific device ranges and "
-                        "instruction support are not yet verified."
-                    ),
-                    severity=Severity.WARNING,
-                    category=DiagnosticCategory.HARDWARE,
-                    file="hardware/target.json",
-                    hint="Exact model profiles will be verified in Milestone 5.",
-                )
-            )
+        hw_diags: list[Diagnostic] = []
+        hw_diags.extend(self._hw_validator.validate_profile_status(profile))
 
+        # Validate declared variables' physical device bindings
         for var in declared_vars:
-            if var.get("device") and (profile.is_unknown or not profile.profile_verified):
-                diagnostics.append(
-                    Diagnostic(
-                        code="DF-HW-003",
-                        message=(
-                            f"Variable '{var['name']}' binds physical device "
-                            f"'{var['device']}', which cannot be range-checked against "
-                            f"unverified target '{profile.model}'."
-                        ),
-                        severity=Severity.WARNING,
-                        category=DiagnosticCategory.HARDWARE,
-                        file=var.get("file"),
+            dev = var.get("device")
+            if dev:
+                if profile.is_unknown or not profile.profile_verified:
+                    hw_diags.append(
+                        Diagnostic(
+                            code="DF-HW-003",
+                            message=(
+                                f"Variable '{var['name']}' binds physical device "
+                                f"'{dev}', which cannot be range-checked against "
+                                f"unverified target '{profile.model}'."
+                            ),
+                            severity=Severity.WARNING,
+                            category=DiagnosticCategory.HARDWARE,
+                            file=var.get("file"),
+                            cpu_model=profile.model,
+                        )
                     )
+                else:
+                    hw_diags.extend(
+                        self._hw_validator.validate_device_address(
+                            str(dev),
+                            profile,
+                            write_access=False,
+                            bit_access=str(var.get("data_type", "")).upper() == "BOOL",
+                            file_path=var.get("file"),
+                        )
+                    )
+
+        # Validate Ladder AST devices, timers, counters, and instructions
+        saw_instruction_or_tc = False
+        for file_path, ladder_prog in parsed_ladders:
+            for net in ladder_prog.networks:
+                saw_instruction_or_tc |= self._validate_ladder_nodes(
+                    net.elements,
+                    profile=profile,
+                    firmware=config.hardware.firmware,
+                    file_path=file_path,
+                    diagnostics=hw_diags,
                 )
 
-        if hw_refs and (profile.is_unknown or not profile.profile_verified):
-            seen_desc: set[tuple[str, str]] = set()
-            for file_path, desc, line in hw_refs:
-                key = (file_path, desc)
-                if key in seen_desc:
-                    continue
-                seen_desc.add(key)
-                diagnostics.append(
-                    Diagnostic(
-                        code="DF-HW-004",
-                        message=(
-                            f"Hardware-dependent {desc} is unverified against target "
-                            f"'{profile.model}'."
-                        ),
-                        severity=Severity.WARNING,
-                        category=DiagnosticCategory.HARDWARE,
-                        file=file_path,
-                        line=line,
-                        hint="Verify device ranges and instruction support against target Delta CPU documentation (Milestone 5).",
+        diagnostics.extend(hw_diags)
+
+        has_hw_error = any(d.severity == Severity.ERROR for d in hw_diags)
+        unverified_codes = {
+            "DF-HW-001",
+            "DF-HW-002",
+            "DF-HW-003",
+            "DF-HW-004",
+            "DF-HW-005",
+            "DF-HW-201",
+            "DF-HW-202",
+            "DF-HW-206",
+            "DF-HW-207",
+            "DF-HW-302",
+            "DF-HW-303",
+        }
+        has_unverified_warning = any(d.code in unverified_codes for d in hw_diags)
+
+        hardware_verified = (
+            profile.profile_verified
+            and not profile.is_unknown
+            and not has_hw_error
+            and not has_unverified_warning
+        )
+        instruction_verified = (
+            profile.profile_verified
+            and not profile.is_unknown
+            and not has_hw_error
+            and not any(
+                d.code
+                in {
+                    "DF-HW-201",
+                    "DF-HW-202",
+                    "DF-HW-203",
+                    "DF-HW-204",
+                    "DF-HW-205",
+                    "DF-HW-206",
+                    "DF-HW-207",
+                    "DF-HW-301",
+                    "DF-HW-302",
+                    "DF-HW-303",
+                }
+                for d in hw_diags
+            )
+            and (saw_instruction_or_tc or bool(profile.supported_instructions))
+        )
+
+        if hardware_verified:
+            cit = "; ".join(p.format_citation() for p in profile.provenance) or None
+            diagnostics.append(
+                Diagnostic(
+                    code="DF-HW-010",
+                    message=(
+                        f"Hardware compatibility checks passed against verified CPU "
+                        f"profile '{profile.model}'."
+                    ),
+                    severity=Severity.INFO,
+                    category=DiagnosticCategory.HARDWARE,
+                    file="hardware/target.json",
+                    cpu_model=profile.model,
+                    evidence=cit,
+                )
+            )
+
+        return (
+            hardware_verified,
+            instruction_verified,
+            profile.verification_status.value,
+        )
+
+    def _validate_ladder_nodes(
+        self,
+        nodes: list[LadderNode],
+        *,
+        profile: HardwareProfile,
+        firmware: str,
+        file_path: str,
+        diagnostics: list[Diagnostic],
+    ) -> bool:
+        saw_inst = False
+        for node in nodes:
+            if isinstance(node, ContactNode):
+                diagnostics.extend(
+                    self._hw_validator.validate_device_address(
+                        node.operand,
+                        profile,
+                        write_access=False,
+                        bit_access=True,
+                        file_path=file_path,
+                        line=node.span.line,
+                        column=node.span.column,
                     )
                 )
-
-        return profile.profile_verified and not profile.is_unknown
+            elif isinstance(node, CoilNode):
+                diagnostics.extend(
+                    self._hw_validator.validate_device_address(
+                        node.operand,
+                        profile,
+                        write_access=True,
+                        bit_access=True,
+                        file_path=file_path,
+                        line=node.span.line,
+                        column=node.span.column,
+                    )
+                )
+            elif isinstance(node, TimerNode):
+                saw_inst = True
+                diagnostics.extend(
+                    self._hw_validator.validate_timer(
+                        TimerIR(
+                            device=node.device,
+                            preset=node.preset,
+                            timer_type=node.timer_type,
+                        ),
+                        profile,
+                        file_path=file_path,
+                        line=node.span.line,
+                    )
+                )
+            elif isinstance(node, CounterNode):
+                saw_inst = True
+                diagnostics.extend(
+                    self._hw_validator.validate_counter(
+                        CounterIR(
+                            device=node.device,
+                            preset=node.preset,
+                            counter_type=node.counter_type,
+                            reset_operand=node.reset_operand,
+                        ),
+                        profile,
+                        file_path=file_path,
+                        line=node.span.line,
+                    )
+                )
+            elif isinstance(node, InstructionNode):
+                saw_inst = True
+                diagnostics.extend(
+                    self._hw_validator.validate_instruction(
+                        node.mnemonic,
+                        node.operands,
+                        profile,
+                        firmware=firmware,
+                        file_path=file_path,
+                        line=node.span.line,
+                        column=node.span.column,
+                    )
+                )
+            elif isinstance(node, BranchNode):
+                for leg in node.legs:
+                    saw_inst |= self._validate_ladder_nodes(
+                        leg.elements,
+                        profile=profile,
+                        firmware=firmware,
+                        file_path=file_path,
+                        diagnostics=diagnostics,
+                    )
+        return saw_inst
 
     @staticmethod
     def _is_within(path: Path, parent: Path) -> bool:

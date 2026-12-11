@@ -530,11 +530,11 @@ class DeltaForgeMainWindow(QMainWindow):
         if self._loaded is None:
             return
         hw = self._loaded.config.hardware
-        dlg = HardwareTargetDialog(hw.family, hw.model, self)
+        dlg = HardwareTargetDialog(hw.family, hw.model, hw.firmware, self)
         if dlg.exec() != HardwareTargetDialog.DialogCode.Accepted:
             return
-        family, model = dlg.values()
-        self._manager.update_hardware_target(self._loaded.root, family, model)
+        family, model, firmware = dlg.values()
+        self._manager.update_hardware_target(self._loaded.root, family, model, firmware)
         self.refresh_project()
         self.validate_project()
 

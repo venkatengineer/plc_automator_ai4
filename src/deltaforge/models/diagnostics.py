@@ -37,6 +37,8 @@ class Diagnostic:
     line: int | None = None
     column: int | None = None
     hint: str | None = None
+    cpu_model: str | None = None
+    evidence: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize diagnostic to a JSON-compatible dictionary."""
@@ -49,6 +51,8 @@ class Diagnostic:
             "line": self.line,
             "column": self.column,
             "hint": self.hint,
+            "cpu_model": self.cpu_model,
+            "evidence": self.evidence,
         }
 
     @classmethod
@@ -63,6 +67,8 @@ class Diagnostic:
             line=data.get("line"),
             column=data.get("column"),
             hint=data.get("hint"),
+            cpu_model=data.get("cpu_model"),
+            evidence=data.get("evidence"),
         )
 
 
@@ -84,6 +90,8 @@ class DiagnosticReport:
     structure_valid: bool = True
     syntax_checked: bool = False
     hardware_verified: bool = False
+    instruction_compatibility_verified: bool = False
+    hardware_verification_status: str = "unknown"
     engineering_review_required: bool = True
     safety_notice: str = DEFAULT_SAFETY_NOTICE
 
@@ -114,6 +122,8 @@ class DiagnosticReport:
             "structure_valid": self.structure_valid,
             "syntax_checked": self.syntax_checked,
             "hardware_verified": self.hardware_verified,
+            "instruction_compatibility_verified": self.instruction_compatibility_verified,
+            "hardware_verification_status": self.hardware_verification_status,
             "engineering_review_required": self.engineering_review_required,
             "safety_notice": self.safety_notice,
             "counts": {

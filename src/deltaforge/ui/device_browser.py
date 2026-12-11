@@ -46,14 +46,19 @@ class PropertiesDeviceBrowser(QWidget):
         hw_form = QFormLayout(hw_box)
         self._hw_family = QLabel("-")
         self._hw_model = QLabel("-")
+        self._hw_firmware = QLabel("-")
         self._hw_ispsoft = QLabel("-")
         self._hw_verified = QLabel("-")
+        self._hw_evidence = QLabel("-")
+        self._hw_evidence.setWordWrap(True)
         self._hw_notes = QLabel("-")
         self._hw_notes.setWordWrap(True)
         hw_form.addRow("Family:", self._hw_family)
-        hw_form.addRow("Model:", self._hw_model)
+        hw_form.addRow("CPU Model:", self._hw_model)
+        hw_form.addRow("Firmware:", self._hw_firmware)
         hw_form.addRow("ISPSoft Ref:", self._hw_ispsoft)
-        hw_form.addRow("Verified:", self._hw_verified)
+        hw_form.addRow("Status:", self._hw_verified)
+        hw_form.addRow("Evidence:", self._hw_evidence)
         hw_form.addRow("Notes:", self._hw_notes)
 
         btn_row = QHBoxLayout()
@@ -100,8 +105,10 @@ class PropertiesDeviceBrowser(QWidget):
             self._proj_progs.setText("-")
             self._hw_family.setText("-")
             self._hw_model.setText("-")
+            self._hw_firmware.setText("-")
             self._hw_ispsoft.setText("-")
             self._hw_verified.setText("-")
+            self._hw_evidence.setText("-")
             self._hw_notes.setText("Open or create a project to inspect hardware details.")
             self._target_btn.setEnabled(False)
             self._var_table.setRowCount(0)
@@ -115,8 +122,16 @@ class PropertiesDeviceBrowser(QWidget):
         self._proj_progs.setText(str(len(cfg.programs)))
         self._hw_family.setText(cfg.hardware.family)
         self._hw_model.setText(cfg.hardware.model)
+        self._hw_firmware.setText(cfg.hardware.firmware or "Unspecified")
         self._hw_ispsoft.setText(cfg.hardware.ispsoft_version)
-        self._hw_verified.setText("Yes" if prof.profile_verified else "No (Unverified)")
+        self._hw_verified.setText(
+            f"{prof.verification_status.value} ({'Verified' if prof.profile_verified else 'Unverified'})"
+        )
+        self._hw_evidence.setText(
+            "\n".join(p.format_citation() for p in prof.provenance)
+            if prof.provenance
+            else "None (unverified)"
+        )
         self._hw_notes.setText(cfg.hardware.notes or prof.description)
         self._target_btn.setEnabled(True)
 
@@ -129,14 +144,21 @@ class PropertiesDeviceBrowser(QWidget):
 
         self._class_table.setRowCount(len(prof.device_classes))
         for row, dc in enumerate(prof.device_classes):
-            rng = (
-                f"{dc.range_min}..{dc.range_max}"
-                if dc.range_min is not None and dc.range_max is not None
-                else "Unverified"
-            )
+            if dc.range_min is not None and dc.range_max is not None:
+                if dc.numbering_base == "octal":
+                    rng = f"{oct(dc.range_min)[2:]}..{oct(dc.range_max)[2:]} (octal)"
+                elif dc.bit_max is not None:
+                    rng = f"{dc.range_min}.0..{dc.range_max}.{dc.bit_max}"
+                else:
+                    rng = f"{dc.range_min}..{dc.range_max}"
+            else:
+                rng = "Unverified"
             self._class_table.setItem(row, 0, QTableWidgetItem(dc.prefix))
             self._class_table.setItem(row, 1, QTableWidgetItem(dc.name))
-            self._class_table.setItem(row, 2, QTableWidgetItem(rng))
+            range_item = QTableWidgetItem(rng)
+            if dc.provenance:
+                range_item.setToolTip(dc.provenance.format_citation())
+            self._class_table.setItem(row, 2, range_item)
             self._class_table.setItem(
-                row, 3, QTableWidgetItem("Yes" if dc.verified else "No")
+                row, 3, QTableWidgetItem(dc.verification_status.value)
             )

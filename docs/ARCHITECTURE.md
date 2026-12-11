@@ -7,7 +7,7 @@ src/deltaforge/
 ├── models/       # Pure dataclasses & JSON serialization (IR, ProjectConfig, Diagnostics)
 ├── st/           # IEC 61131-3 ST Lark grammar, AST nodes, parser, and ST-to-IR lowering
 ├── ladder/       # Ladder Logic DSL (.ldsl) Lark grammar, AST, topology validator, and IR lowering
-├── hardware/     # Delta PLC profiles (UNKNOWN default + DVP/AS/AH placeholders)
+├── hardware/     # Evidence-based Delta CPU profiles, provenance metadata, and device/instruction validator
 ├── project/      # Workspace creation, loading, saving, AGENTS.md & starter templates
 ├── validation/   # Structural, ST/Ladder syntax, schema, hardware-target, and safety diagnostics
 ├── export/       # Shared ProjectIR build & clearly labelled source bundle export
