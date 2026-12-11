@@ -20,6 +20,10 @@ from deltaforge.ladder.parser import (
     LADDER_KEYWORDS,
     LadderParser,
 )
+from deltaforge.ladder.serializer import (
+    LadderSerializer,
+    serialize_program_ir,
+)
 
 __all__ = [
     "BranchLegNode",
@@ -34,8 +38,10 @@ __all__ = [
     "LadderParseResult",
     "LadderParser",
     "LadderProgramNode",
+    "LadderSerializer",
     "LadderToIRLowerer",
     "NetworkNode",
     "SourceSpan",
     "TimerNode",
+    "serialize_program_ir",
 ]

@@ -12,7 +12,7 @@ src/deltaforge/
 ├── validation/   # Structural, ST/Ladder syntax, schema, hardware-target, and safety diagnostics
 ├── export/       # Shared ProjectIR build & clearly labelled source bundle export
 ├── cli/          # CLI entrypoint sharing backend with the desktop IDE
-└── ui/           # PySide6 desktop IDE (Explorer, ST/Ladder CodeEditor, Device Browser, Diagnostics)
+└── ui/           # PySide6 desktop IDE (Explorer, ST/Ladder CodeEditor, Graphical Ladder Editor, Device Browser, Diagnostics)
 ```
 
 ## Design Principles

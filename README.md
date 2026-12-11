@@ -4,18 +4,16 @@
 
 > **Safety Notice:** DeltaForge never performs automatic PLC downloads, never fabricates `.isp` project files, and strictly separates structural/syntax validation from hardware compatibility verification. Qualified engineering review is required before deploying any generated or edited logic to a physical machine.
 
-## Current Status — Milestone 3: Ladder Logic DSL
+## Current Status — Milestone 4: Graphical Ladder Logic Editor
 
-Implemented across Milestones 1–3:
+Implemented across Milestones 1–4:
 - **Project Management:** Git-compatible workspaces (`project.json`, `AGENTS.md`, `programs/`, `variables/`, `hardware/`, `build/`, `reports/`).
-- **Structured Text (ST) Parser & AST (`deltaforge.st`):** Lark grammar, AST with source spans, and semantic checks for `PROGRAM`/`END_PROGRAM`, `VAR`/`END_VAR`, basic types, assignments, arithmetic/comparison/boolean expressions (`AND`, `OR`, `XOR`, `NOT`, `MOD`), `IF`/`ELSIF`/`ELSE`, `CASE`, `FOR`, `WHILE`, `REPEAT`/`UNTIL`, function calls, and `(* ... *)` / `//` comments.
-- **Ladder Logic DSL (`deltaforge.ladder`):** Lark grammar, AST, topology validation, and IR lowering for `PROGRAM`/`END_PROGRAM`, ordered `NETWORK`s, `NO`/`NC` contacts, series connections, parallel/nested `BRANCH { | ... | ... }`, `OUT`/`SET`/`RESET` coils, `TON`/`TOF` timers, `CTU`/`CTD` counters, `INSTR` placeholders, and `#` / `//` comments (see [docs/LADDER_DSL.md](docs/LADDER_DSL.md)).
-- **Shared IR Schema & Lowering:** JSON-serializable `ProjectIR` / `ProgramIR` preserving ST statements and Ladder `NetworkIR` (`ContactIR`, `CoilIR`, `BranchIR`, `TimerIR`, `CounterIR`, `InstructionIR`) plus `ConstructSupportIR`.
-- **Hardware Compatibility Layer:** Explicit `UNKNOWN` default profile plus unverified `DVP`, `AS`, and `AH` architecture placeholders (zero fabricated device ranges).
-- **Validation Engine:** Structural checks, `.st` and `.ldsl` grammar/topology parsing (`syntax_checked`), variable-schema checks, hardware-target checks (`hardware_verified` kept separate), and safety notices (`reports/validation_report.json`).
-- **Source Exporter:** Build IR emission (`build/project_ir.json`, non-executable intermediate representation) and clearly labelled source bundle exports (`EXPORT_MANIFEST.json`, `ISPSOFT_INTEROP_NOTE.md`).
-- **CLI (`deltaforge`):** Machine-readable `--json` diagnostics with file/line/column and predictable exit codes (`0`, `1`, `2`).
-- **Desktop IDE (`deltaforge-ide`):** PySide6 workspace with Project Explorer, file-type-aware ST and Ladder DSL syntax highlighting, autocomplete, line numbers, auto-indentation, bracket matching, inline error indicators, and clickable Diagnostics navigation.
+- **Structured Text (ST) (`deltaforge.st`):** Lark parser, AST, lowering, highlighting, autocomplete, and diagnostics.
+- **Ladder Logic DSL & Bidirectional Serializer (`deltaforge.ladder`):** Lark parser, topology validation, IR lowering, and lossless `ProgramIR`/`NetworkIR` -> `.ldsl` serialization (see [docs/LADDER_DSL.md](docs/LADDER_DSL.md)).
+- **Graphical Ladder Logic Editor (`deltaforge.ui.ladder_*`):** PySide6 `QGraphicsScene`/`QGraphicsView` drafting canvas (power rails, rungs, NO/NC contacts, OUT/SET/RESET coils, parallel/nested branches, timers, counters, instruction blocks), `QUndoStack` Undo/Redo, properties inspector, and bidirectional synchronization with the Text Ladder DSL editor inside `.ldsl` tabs.
+- **Shared IR Schema:** JSON-serializable `ProjectIR` / `ProgramIR` preserving ST statements and Ladder `NetworkIR` without flattening parallel branches.
+- **Hardware Compatibility Layer:** Explicit `UNKNOWN` default profile plus unverified `DVP`, `AS`, and `AH` placeholders (zero fabricated device ranges).
+- **Validation, Build, Export & CLI (`deltaforge`):** Machine-readable `--json` diagnostics, exit codes (`0`, `1`, `2`), non-executable IR builds (`build/project_ir.json`), and clearly labelled source bundles.
 
 ## Installation
 
@@ -82,7 +80,7 @@ pytest
 1. **Milestone 1 (Complete):** Project foundation, IR schema, hardware profile registry, validation engine, CLI, and PySide6 IDE shell.
 2. **Milestone 2 (Complete):** Structured Text (ST) Lark grammar, AST, ST-to-IR lowering, syntax highlighting, autocomplete, error indicators, and CLI/IDE diagnostics.
 3. **Milestone 3 (Complete):** Ladder Logic DSL grammar, Lark parser, topology validation, series/parallel/nested branches, SET/RESET, timers/counters, IR lowering, and `.ldsl` editor highlighting/autocomplete.
-4. **Milestone 4 (Next):** Graphical Ladder Logic editor synchronized with the shared IR.
-5. **Milestone 5:** Verified Delta DVP/AS/AH CPU-model device ranges and instruction validation.
+4. **Milestone 4 (Complete):** Bidirectional IR-to-DSL serializer, PySide6 graphical Ladder canvas, `QUndoStack` Undo/Redo, properties panel, and Text <-> Graphical synchronization.
+5. **Milestone 5 (Next):** Verified Delta DVP/AS/AH CPU-model device ranges and instruction validation.
 6. **Milestone 6:** End-to-end AI coding agent workflows and modification review reports.
 7. **Milestone 7:** ISPSoft 3.24 format investigation and verified import/export interoperability.

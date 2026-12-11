@@ -1,0 +1,5 @@
+{
+  "schema_version": "1.0",
+  "notes": "Project symbol and device declarations. Leave device null until the target Delta PLC hardware model and I/O map are confirmed.",
+  "variables": []
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "name": "DeltaProjec",
+  "description": "",
+  "author": "",
+  "created_at": "2026-12-11T07:08:49+00:00",
+  "updated_at": "2026-12-11T07:08:49+00:00",
+  "hardware": {
+    "manufacturer": "Delta Electronics",
+    "ispsoft_version": "3.24",
+    "family": "UNKNOWN",
+    "model": "UNKNOWN",
+    "verified": false,
+    "notes": "Explicit UNKNOWN PLC target. Use this profile until the physical Delta PLC family and CPU model are confirmed."
+  },
+  "programs": [
+    {
+      "name": "Main",
+      "path": "programs/main.st",
+      "format": "st",
+      "execution_order": 0,
+      "enabled": true,
+      "description": "Primary entry Structured Text program."
+    }
+  ],
+  "variable_files": [
+    "variables/symbols.json"
+  ]
+}

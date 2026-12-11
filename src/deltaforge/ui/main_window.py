@@ -38,6 +38,7 @@ from deltaforge.ui.dialogs import (
     NewProjectDialog,
 )
 from deltaforge.ui.explorer import ProjectExplorerWidget
+from deltaforge.ui.ladder_editor import LadderProgramWorkspace
 from deltaforge.ui.theme import INDUSTRIAL_QSS
 from deltaforge.validation.engine import ValidationEngine
 
@@ -224,9 +225,20 @@ class DeltaForgeMainWindow(QMainWindow):
         self._act_save.setEnabled(has_editor)
         self._act_save_all.setEnabled(self._tabs.count() > 0)
 
+    @staticmethod
+    def _extract_editor(widget: QWidget | None) -> CodeEditor | None:
+        if isinstance(widget, CodeEditor):
+            return widget
+        if isinstance(widget, LadderProgramWorkspace):
+            return widget.code_editor
+        return None
+
     def current_editor(self) -> CodeEditor | None:
+        return self._extract_editor(self._tabs.currentWidget())
+
+    def current_ladder_workspace(self) -> LadderProgramWorkspace | None:
         widget = self._tabs.currentWidget()
-        return widget if isinstance(widget, CodeEditor) else None
+        return widget if isinstance(widget, LadderProgramWorkspace) else None
 
     def new_project(self) -> None:
         dlg = NewProjectDialog(Path.cwd(), self)
@@ -324,8 +336,8 @@ class DeltaForgeMainWindow(QMainWindow):
             return
 
         for idx in range(self._tabs.count()):
-            widget = self._tabs.widget(idx)
-            if isinstance(widget, CodeEditor) and widget.file_path == resolved:
+            ed = self._extract_editor(self._tabs.widget(idx))
+            if ed is not None and ed.file_path == resolved:
                 self._tabs.setCurrentIndex(idx)
                 return
 
@@ -335,29 +347,40 @@ class DeltaForgeMainWindow(QMainWindow):
             QMessageBox.critical(self, "Open File Failed", str(exc))
             return
 
-        editor = CodeEditor(file_path=resolved)
-        if self._loaded and editor.is_language_mode:
-            editor.set_project_variables([v.name for v in self._loaded.variables])
-        editor.setPlainText(content)
-        editor.document().setModified(False)
-        if editor.is_language_mode:
-            editor.refresh_diagnostics()
+        var_names = [v.name for v in self._loaded.variables] if self._loaded else []
+        if resolved.suffix.lower() == ".ldsl":
+            tab_widget: QWidget = LadderProgramWorkspace(
+                file_path=resolved,
+                initial_text=content,
+                project_variables=var_names,
+            )
+            editor = tab_widget.code_editor  # type: ignore[attr-defined]
+        else:
+            editor = CodeEditor(file_path=resolved)
+            if editor.is_language_mode:
+                editor.set_project_variables(var_names)
+            editor.setPlainText(content)
+            editor.document().setModified(False)
+            if editor.is_language_mode:
+                editor.refresh_diagnostics()
+            tab_widget = editor
+
         editor.modificationChanged.connect(
-            lambda dirty, ed=editor: self._update_tab_title(ed, dirty)
+            lambda dirty, w=tab_widget, fp=resolved: self._update_tab_title(w, fp, dirty)
         )
         editor.cursor_position_changed.connect(self._on_editor_cursor)
 
         self._welcome_widget.hide()
         self._tabs.show()
-        tab_idx = self._tabs.addTab(editor, resolved.name)
+        tab_idx = self._tabs.addTab(tab_widget, resolved.name)
         self._tabs.setTabToolTip(tab_idx, str(resolved))
         self._tabs.setCurrentIndex(tab_idx)
         self._update_action_states()
 
-    def _update_tab_title(self, editor: CodeEditor, dirty: bool) -> None:
-        idx = self._tabs.indexOf(editor)
-        if idx >= 0 and editor.file_path:
-            label = editor.file_path.name + (" *" if dirty else "")
+    def _update_tab_title(self, tab_widget: QWidget, file_path: Path, dirty: bool) -> None:
+        idx = self._tabs.indexOf(tab_widget)
+        if idx >= 0:
+            label = file_path.name + (" *" if dirty else "")
             self._tabs.setTabText(idx, label)
 
     def _on_editor_cursor(self, line: int, col: int) -> None:
@@ -381,9 +404,9 @@ class DeltaForgeMainWindow(QMainWindow):
     def save_all_tabs(self) -> bool:
         all_ok = True
         for idx in range(self._tabs.count()):
-            widget = self._tabs.widget(idx)
-            if isinstance(widget, CodeEditor):
-                if not self._save_editor(widget):
+            editor = self._extract_editor(self._tabs.widget(idx))
+            if editor is not None:
+                if not self._save_editor(editor):
                     all_ok = False
         if self._loaded:
             self.refresh_project()
@@ -402,9 +425,9 @@ class DeltaForgeMainWindow(QMainWindow):
             return False
 
     def _close_tab(self, index: int) -> None:
-        widget = self._tabs.widget(index)
-        if isinstance(widget, CodeEditor) and widget.document().isModified():
-            name = widget.file_path.name if widget.file_path else "Untitled"
+        editor = self._extract_editor(self._tabs.widget(index))
+        if editor is not None and editor.document().isModified():
+            name = editor.file_path.name if editor.file_path else "Untitled"
             choice = QMessageBox.question(
                 self,
                 "Unsaved Changes",
@@ -415,7 +438,7 @@ class DeltaForgeMainWindow(QMainWindow):
             )
             if choice == QMessageBox.StandardButton.Cancel:
                 return
-            if choice == QMessageBox.StandardButton.Save and not self._save_editor(widget):
+            if choice == QMessageBox.StandardButton.Save and not self._save_editor(editor):
                 return
         self._tabs.removeTab(index)
         if self._tabs.count() == 0:
@@ -453,11 +476,11 @@ class DeltaForgeMainWindow(QMainWindow):
                 by_path.setdefault(resolved, []).append(diag)
         var_names = [v.name for v in self._loaded.variables]
         for idx in range(self._tabs.count()):
-            widget = self._tabs.widget(idx)
-            if isinstance(widget, CodeEditor) and widget.file_path:
-                if widget.is_language_mode:
-                    widget.set_project_variables(var_names)
-                widget.set_diagnostics(by_path.get(widget.file_path, []))
+            editor = self._extract_editor(self._tabs.widget(idx))
+            if editor is not None and editor.file_path:
+                if editor.is_language_mode:
+                    editor.set_project_variables(var_names)
+                editor.set_diagnostics(by_path.get(editor.file_path, []))
 
     def build_project(self) -> None:
         if self._loaded is None:
@@ -521,13 +544,15 @@ class DeltaForgeMainWindow(QMainWindow):
         target = (self._loaded.root / rel_file).resolve()
         if target.is_file():
             self.open_file(target)
+            if ws := self.current_ladder_workspace():
+                ws.switch_to_text()
             if line > 0 and (editor := self.current_editor()):
                 editor.goto_location(line, column)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # type: ignore[override]
         for idx in range(self._tabs.count()):
-            widget = self._tabs.widget(idx)
-            if isinstance(widget, CodeEditor) and widget.document().isModified():
+            editor = self._extract_editor(self._tabs.widget(idx))
+            if editor is not None and editor.document().isModified():
                 choice = QMessageBox.question(
                     self,
                     "Unsaved Changes",

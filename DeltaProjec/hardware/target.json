@@ -1,0 +1,27 @@
+{
+  "target": {
+    "manufacturer": "Delta Electronics",
+    "ispsoft_version": "3.24",
+    "family": "UNKNOWN",
+    "model": "UNKNOWN",
+    "verified": false,
+    "notes": "Explicit UNKNOWN PLC target. Use this profile until the physical Delta PLC family and CPU model are confirmed."
+  },
+  "profile": {
+    "manufacturer": "Delta Electronics",
+    "ispsoft_reference": "3.24",
+    "family": "UNKNOWN",
+    "model": "UNKNOWN",
+    "is_unknown": true,
+    "profile_verified": false,
+    "description": "Explicit UNKNOWN PLC target. Use this profile until the physical Delta PLC family and CPU model are confirmed.",
+    "data_types": [],
+    "device_classes": [],
+    "supported_instructions": [],
+    "restrictions": [
+      "Hardware device ranges are unknown and cannot be verified.",
+      "Instruction availability cannot be verified against a target CPU.",
+      "Do not assume DVP, AS, or AH addressing conventions."
+    ]
+  }
+}

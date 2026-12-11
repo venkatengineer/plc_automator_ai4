@@ -64,23 +64,41 @@ def test_ide_opens_project_edits_validates_and_builds(tmp_path: Path) -> None:
         assert cursor.blockNumber() + 1 == 5
         assert cursor.columnNumber() + 1 == 6
 
-        # Verify file-type-aware Ladder DSL mode in CodeEditor
+        # Verify file-type-aware Ladder DSL workspace in MainWindow
         manager.add_program(proj_dir, "LadderCell", ProgramFormat.LADDER_DSL)
         ldsl_file = proj_dir / "programs" / "laddercell.ldsl"
         ldsl_file.write_text(
-            "PROGRAM LadderCell\nNETWORK 0\n  OUT Y0\n  NO X1\nEND_PROGRAM\n",
+            "PROGRAM LadderCell\nNETWORK 0\n  NO StartBtn\n  OUT Y0\nEND_PROGRAM\n",
             encoding="utf-8",
         )
         window.open_file(ldsl_file)
+        ws = window.current_ladder_workspace()
+        assert ws is not None
         ld_editor = window.current_editor()
         assert ld_editor is not None
         assert ld_editor.is_ladder_mode is True
         assert ld_editor.is_st_mode is False
         ld_words = set(ld_editor.completion_words())
         assert {"NETWORK", "BRANCH", "RESET", "ConveyorRun"}.issubset(ld_words)
+
+        # Switch to Graphical mode, add contact, save, and build IR
+        assert ws.switch_to_graphical(interactive=False) is True
+        ws.canvas.select_path((0, 0))
+        ws.toolbar.act_insert_series.trigger()
+        assert "SeriesContact" in ld_editor.toPlainText()
+        assert window.save_current_tab() is True
+        window.build_project()
+        assert (proj_dir / "build" / "project_ir.json").is_file()
+
+        # Diagnostic navigation switches workspace back to Text mode at (line, col)
+        ld_editor.setPlainText(
+            "PROGRAM LadderCell\nNETWORK 0\n  OUT Y0\n  NO X1\nEND_PROGRAM\n"
+        )
+        ld_editor.refresh_diagnostics()
         assert any(d.code == "DF-SYN-106" for d in ld_editor.diagnostics())
 
         window._open_diagnostic_location("programs/laddercell.ldsl", 4, 3)
+        assert ws.current_mode == "text"
         ld_cursor = ld_editor.textCursor()
         assert ld_cursor.blockNumber() + 1 == 4
         assert ld_cursor.columnNumber() + 1 == 3
