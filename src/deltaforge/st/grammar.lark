@@ -1,0 +1,140 @@
+// DeltaForge IEC 61131-3 Structured Text (ST) Subset Grammar (Milestone 2)
+
+start: program
+
+program: KW_PROGRAM IDENT var_block* stmt* KW_END_PROGRAM ";"?
+
+var_block: KW_VAR var_decl* KW_END_VAR
+
+var_decl: ident_list ":" IDENT (ASSIGN expr)? ";"
+
+ident_list: IDENT ("," IDENT)*
+
+?stmt: assign_stmt
+     | if_stmt
+     | case_stmt
+     | for_stmt
+     | while_stmt
+     | repeat_stmt
+     | call_stmt
+
+assign_stmt: IDENT ASSIGN expr ";"
+
+call_stmt: call_expr ";"
+
+if_stmt: KW_IF expr KW_THEN stmt* elsif_branch* else_clause? KW_END_IF ";"?
+elsif_branch: KW_ELSIF expr KW_THEN stmt*
+else_clause: KW_ELSE stmt*
+
+case_stmt: KW_CASE expr KW_OF case_branch+ else_clause? KW_END_CASE ";"?
+case_branch: case_selector_list ":" stmt*
+case_selector_list: case_selector ("," case_selector)*
+?case_selector: signed_int RANGE_OP signed_int -> case_range
+              | signed_int                       -> case_value
+              | IDENT                            -> case_ident
+
+signed_int: MINUS INT_LIT -> neg_int
+          | PLUS? INT_LIT -> pos_int
+
+for_stmt: KW_FOR IDENT ASSIGN expr KW_TO expr (KW_BY expr)? KW_DO stmt* KW_END_FOR ";"?
+while_stmt: KW_WHILE expr KW_DO stmt* KW_END_WHILE ";"?
+repeat_stmt: KW_REPEAT stmt* KW_UNTIL expr KW_END_REPEAT ";"?
+
+?expr: or_expr
+
+?or_expr: xor_expr
+        | or_expr KW_OR xor_expr -> bin_op
+
+?xor_expr: and_expr
+         | xor_expr KW_XOR and_expr -> bin_op
+
+?and_expr: cmp_expr
+         | and_expr KW_AND cmp_expr -> bin_op
+
+?cmp_expr: add_expr
+         | cmp_expr CMP_OP add_expr -> bin_op
+
+?add_expr: mul_expr
+         | add_expr add_op mul_expr -> bin_op
+
+add_op: PLUS | MINUS
+
+?mul_expr: unary_expr
+         | mul_expr mul_op unary_expr -> bin_op
+
+mul_op: STAR | SLASH | KW_MOD
+
+?unary_expr: KW_NOT unary_expr -> unary_not
+           | MINUS unary_expr  -> unary_minus
+           | PLUS unary_expr   -> unary_plus
+           | primary
+
+?primary: literal
+        | call_expr
+        | IDENT             -> var_ref
+        | "(" expr ")"      -> paren_expr
+
+call_expr: IDENT "(" arg_list? ")"
+arg_list: expr ("," expr)*
+
+?literal: KW_TRUE           -> bool_true
+        | KW_FALSE          -> bool_false
+        | REAL_LIT          -> real_lit
+        | INT_LIT           -> int_lit
+        | STRING_LIT        -> string_lit
+
+// Keywords (case-insensitive, word-bounded, higher priority than IDENT)
+KW_PROGRAM.2: /\bPROGRAM\b/i
+KW_END_PROGRAM.2: /\bEND_PROGRAM\b/i
+KW_VAR.2: /\bVAR\b/i
+KW_END_VAR.2: /\bEND_VAR\b/i
+KW_IF.2: /\bIF\b/i
+KW_THEN.2: /\bTHEN\b/i
+KW_ELSIF.2: /\bELSIF\b/i
+KW_ELSE.2: /\bELSE\b/i
+KW_END_IF.2: /\bEND_IF\b/i
+KW_CASE.2: /\bCASE\b/i
+KW_OF.2: /\bOF\b/i
+KW_END_CASE.2: /\bEND_CASE\b/i
+KW_FOR.2: /\bFOR\b/i
+KW_TO.2: /\bTO\b/i
+KW_BY.2: /\bBY\b/i
+KW_DO.2: /\bDO\b/i
+KW_END_FOR.2: /\bEND_FOR\b/i
+KW_WHILE.2: /\bWHILE\b/i
+KW_END_WHILE.2: /\bEND_WHILE\b/i
+KW_REPEAT.2: /\bREPEAT\b/i
+KW_UNTIL.2: /\bUNTIL\b/i
+KW_END_REPEAT.2: /\bEND_REPEAT\b/i
+KW_AND.2: /\bAND\b/i
+KW_OR.2: /\bOR\b/i
+KW_XOR.2: /\bXOR\b/i
+KW_NOT.2: /\bNOT\b/i
+KW_MOD.2: /\bMOD\b/i
+KW_TRUE.2: /\bTRUE\b/i
+KW_FALSE.2: /\bFALSE\b/i
+
+// Operators & punctuation
+ASSIGN: ":="
+RANGE_OP: ".."
+CMP_OP: "<>" | "<=" | ">=" | "=" | "<" | ">"
+PLUS: "+"
+MINUS: "-"
+STAR: "*"
+SLASH: "/"
+
+// Literals
+REAL_LIT.3: /\d+\.\d+(?:[eE][+-]?\d+)?/
+INT_LIT.2: /\d+(?:_\d+)*/
+STRING_LIT.2: /'([^'\r\n]|\$')*'/
+
+IDENT: /[A-Za-z_][A-Za-z0-9_]*/
+
+// Comments & Whitespace
+BLOCK_COMMENT: /\(\*(?:.|\n)*?\*\)/
+LINE_COMMENT: /\/\/[^\r\n]*/
+WS: /[ \t\r\n]+/
+
+%ignore WS
+%ignore BLOCK_COMMENT
+%ignore LINE_COMMENT
