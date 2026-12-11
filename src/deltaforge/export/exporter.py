@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from deltaforge import __version__
+from deltaforge.ladder.lowering import LadderToIRLowerer
+from deltaforge.ladder.parser import LadderParser
 from deltaforge.models.diagnostics import DiagnosticReport
 from deltaforge.models.ir import ProgramIR, ProjectIR, SourceLanguage
 from deltaforge.models.project import ProgramFormat, utc_now_iso
@@ -86,12 +88,18 @@ class SourceExporter:
         validator: ValidationEngine | None = None,
         st_parser: STParser | None = None,
         st_lowerer: STToIRLowerer | None = None,
+        ladder_parser: LadderParser | None = None,
+        ladder_lowerer: LadderToIRLowerer | None = None,
     ) -> None:
         self._manager = manager or ProjectManager()
         self._st_parser = st_parser or STParser()
         self._st_lowerer = st_lowerer or STToIRLowerer()
+        self._ladder_parser = ladder_parser or LadderParser()
+        self._ladder_lowerer = ladder_lowerer or LadderToIRLowerer()
         self._validator = validator or ValidationEngine(
-            manager=self._manager, st_parser=self._st_parser
+            manager=self._manager,
+            st_parser=self._st_parser,
+            ladder_parser=self._ladder_parser,
         )
 
     def build_project(
@@ -121,10 +129,16 @@ class SourceExporter:
             "hardware_model": loaded.config.hardware.model,
             "hardware_verified": report.hardware_verified,
             "syntax_checked": report.syntax_checked,
+            "executable_plc_code": False,
+            "ispsoft_native": False,
             "program_count": len(ir.programs),
             "variable_count": len(ir.variables),
             "ir_file": "build/project_ir.json",
             "engineering_review_required": True,
+            "notice": (
+                "IR export is a structured intermediate representation, not "
+                "executable PLC machine code."
+            ),
         }
         manifest_path = build_dir / "build_manifest.json"
         manifest_path.write_text(
@@ -253,6 +267,17 @@ class SourceExporter:
                     )
                 )
             else:
+                source_text = (loaded.root / prog.path).read_text(encoding="utf-8")
+                ld_res = self._ladder_parser.parse(source_text, file_path=prog.path)
+                if ld_res.program is not None and ld_res.success:
+                    program_irs.append(
+                        self._ladder_lowerer.lower_program(
+                            ld_res.program,
+                            source_path=prog.path,
+                            execution_order=prog.execution_order,
+                        )
+                    )
+                    continue
                 program_irs.append(
                     ProgramIR(
                         name=prog.name,

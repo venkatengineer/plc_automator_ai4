@@ -336,12 +336,12 @@ class DeltaForgeMainWindow(QMainWindow):
             return
 
         editor = CodeEditor(file_path=resolved)
-        if self._loaded and editor.is_st_mode:
+        if self._loaded and editor.is_language_mode:
             editor.set_project_variables([v.name for v in self._loaded.variables])
         editor.setPlainText(content)
         editor.document().setModified(False)
-        if editor.is_st_mode:
-            editor.refresh_st_diagnostics()
+        if editor.is_language_mode:
+            editor.refresh_diagnostics()
         editor.modificationChanged.connect(
             lambda dirty, ed=editor: self._update_tab_title(ed, dirty)
         )
@@ -455,7 +455,7 @@ class DeltaForgeMainWindow(QMainWindow):
         for idx in range(self._tabs.count()):
             widget = self._tabs.widget(idx)
             if isinstance(widget, CodeEditor) and widget.file_path:
-                if widget.is_st_mode:
+                if widget.is_language_mode:
                     widget.set_project_variables(var_names)
                 widget.set_diagnostics(by_path.get(widget.file_path, []))
 

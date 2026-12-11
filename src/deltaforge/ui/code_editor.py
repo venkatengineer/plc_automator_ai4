@@ -18,6 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QCompleter, QPlainTextEdit, QTextEdit, QToolTip, QWidget
 
+from deltaforge.ladder.parser import LADDER_KEYWORDS, LadderParser
 from deltaforge.models.diagnostics import Diagnostic, Severity
 from deltaforge.st.parser import (
     ST_KEYWORDS,
@@ -25,6 +26,7 @@ from deltaforge.st.parser import (
     SUPPORTED_BASIC_TYPES,
     STParser,
 )
+from deltaforge.ui.ladder_highlighter import LadderSyntaxHighlighter
 from deltaforge.ui.st_highlighter import STSyntaxHighlighter
 
 
@@ -34,6 +36,14 @@ _LOCAL_VAR_LINE_RE = re.compile(
 )
 _BLOCK_OPEN_RE = re.compile(
     r"^(?:PROGRAM\b|VAR\b|REPEAT\b|ELSE\b|.*\bTHEN\b|.*\bDO\b|.*\bOF\b)\s*(?:\(\*.*\*\)|//.*)?$",
+    re.IGNORECASE,
+)
+_LADDER_OPEN_RE = re.compile(
+    r"^(?:PROGRAM\b.*|NETWORK\b.*|BRANCH\s*\{)\s*(?:(?:#|//).*)?$",
+    re.IGNORECASE,
+)
+_LADDER_OPERAND_RE = re.compile(
+    r"\b(?:NO|NC|OUT|SET|RESET|TON|TOF|CTU|CTD)\s+([A-Za-z_][A-Za-z0-9_.]*)",
     re.IGNORECASE,
 )
 
@@ -65,12 +75,16 @@ class CodeEditor(QPlainTextEdit):
         parent: QWidget | None = None,
         *,
         st_parser: STParser | None = None,
+        ladder_parser: LadderParser | None = None,
     ) -> None:
         super().__init__(parent)
         self.file_path = file_path
-        self._is_st = bool(file_path and file_path.suffix.lower() == ".st")
+        suffix = file_path.suffix.lower() if file_path else ""
+        self._is_st = suffix == ".st"
+        self._is_ladder = suffix == ".ldsl"
         self._st_parser = st_parser
-        self._highlighter: STSyntaxHighlighter | None = None
+        self._ladder_parser = ladder_parser
+        self._highlighter: STSyntaxHighlighter | LadderSyntaxHighlighter | None = None
         self._project_variables: list[str] = []
         self._diagnostics: list[Diagnostic] = []
         self._diag_by_line: dict[int, list[Diagnostic]] = {}
@@ -95,10 +109,12 @@ class CodeEditor(QPlainTextEdit):
         self._live_timer = QTimer(self)
         self._live_timer.setSingleShot(True)
         self._live_timer.setInterval(350)
-        self._live_timer.timeout.connect(self._run_live_st_check)
+        self._live_timer.timeout.connect(self._run_live_check)
 
         if self._is_st:
             self.enable_st_mode()
+        elif self._is_ladder:
+            self.enable_ladder_mode()
 
         self.blockCountChanged.connect(self._update_line_number_area_width)
         self.updateRequest.connect(self._update_line_number_area)
@@ -112,17 +128,36 @@ class CodeEditor(QPlainTextEdit):
     def is_st_mode(self) -> bool:
         return self._is_st
 
+    @property
+    def is_ladder_mode(self) -> bool:
+        return self._is_ladder
+
+    @property
+    def is_language_mode(self) -> bool:
+        return self._is_st or self._is_ladder
+
     def enable_st_mode(self, project_variables: Sequence[str] = ()) -> None:
         """Enable IEC 61131-3 ST syntax highlighting, autocomplete, and live checks."""
         self._is_st = True
-        if self._highlighter is None:
+        self._is_ladder = False
+        if not isinstance(self._highlighter, STSyntaxHighlighter):
             self._highlighter = STSyntaxHighlighter(self.document())
         if self._st_parser is None:
             self._st_parser = STParser()
         self.set_project_variables(project_variables)
 
+    def enable_ladder_mode(self, project_variables: Sequence[str] = ()) -> None:
+        """Enable Ladder DSL syntax highlighting, autocomplete, and live checks."""
+        self._is_ladder = True
+        self._is_st = False
+        if not isinstance(self._highlighter, LadderSyntaxHighlighter):
+            self._highlighter = LadderSyntaxHighlighter(self.document())
+        if self._ladder_parser is None:
+            self._ladder_parser = LadderParser()
+        self.set_project_variables(project_variables)
+
     def set_project_variables(self, variables: Sequence[str]) -> None:
-        """Update project-level variable names used by ST autocomplete."""
+        """Update project-level variable names used by autocomplete."""
         self._project_variables = sorted({v for v in variables if v})
         self._refresh_completion_words()
 
@@ -144,6 +179,11 @@ class CodeEditor(QPlainTextEdit):
                         ident = part.strip()
                         if ident:
                             words.add(ident)
+        elif self._is_ladder:
+            words.update(LADDER_KEYWORDS)
+            words.update(self._project_variables)
+            for match in _LADDER_OPERAND_RE.finditer(self.toPlainText()):
+                words.add(match.group(1))
         self._completer_model.setStringList(sorted(words, key=str.casefold))
 
     def set_diagnostics(self, diagnostics: Sequence[Diagnostic]) -> None:
@@ -161,7 +201,7 @@ class CodeEditor(QPlainTextEdit):
 
     def line_number_area_width(self) -> int:
         digits = max(2, len(str(max(1, self.blockCount()))))
-        marker_space = 12 if self._is_st or self._diagnostics else 0
+        marker_space = 12 if self.is_language_mode or self._diagnostics else 0
         return 12 + marker_space + self.fontMetrics().horizontalAdvance("9") * digits
 
     def _update_line_number_area_width(self, _new_block_count: int) -> None:
@@ -236,21 +276,30 @@ class CodeEditor(QPlainTextEdit):
             block_number += 1
 
     def _on_text_changed(self) -> None:
-        if self._is_st:
+        if self.is_language_mode:
             self._live_timer.start()
 
-    def refresh_st_diagnostics(self) -> None:
-        """Immediately parse ST buffer and update error indicators without modifying dirty state."""
-        self._run_live_st_check()
+    def refresh_diagnostics(self) -> None:
+        """Immediately parse ST or Ladder DSL buffer and update error indicators."""
+        self._run_live_check()
 
-    def _run_live_st_check(self) -> None:
-        if not self._is_st or self._st_parser is None:
+    def refresh_st_diagnostics(self) -> None:
+        """Backward-compatible alias for refresh_diagnostics."""
+        self.refresh_diagnostics()
+
+    def _run_live_check(self) -> None:
+        if not self.is_language_mode:
             return
         self._refresh_completion_words()
         rel_name = self.file_path.name if self.file_path else None
-        result = self._st_parser.parse(self.toPlainText(), file_path=rel_name)
-        self.set_diagnostics(result.diagnostics)
-        self.diagnostics_updated.emit(result.diagnostics)
+        if self._is_st and self._st_parser is not None:
+            result = self._st_parser.parse(self.toPlainText(), file_path=rel_name)
+            self.set_diagnostics(result.diagnostics)
+            self.diagnostics_updated.emit(result.diagnostics)
+        elif self._is_ladder and self._ladder_parser is not None:
+            ld_result = self._ladder_parser.parse(self.toPlainText(), file_path=rel_name)
+            self.set_diagnostics(ld_result.diagnostics)
+            self.diagnostics_updated.emit(ld_result.diagnostics)
 
     def _on_cursor_moved(self) -> None:
         cursor = self.textCursor()
@@ -384,7 +433,7 @@ class CodeEditor(QPlainTextEdit):
         self.setTextCursor(cursor)
 
     def _show_completer(self, force: bool = False) -> None:
-        if not self._is_st:
+        if not self.is_language_mode:
             return
         self._refresh_completion_words()
         prefix = self._word_under_cursor()
@@ -453,14 +502,18 @@ class CodeEditor(QPlainTextEdit):
             line_text = cursor.block().text()
             indent = line_text[: len(line_text) - len(line_text.lstrip(" \t"))]
             stripped = line_text.strip()
-            extra = "    " if self._is_st and _BLOCK_OPEN_RE.match(stripped) else ""
+            extra = ""
+            if self._is_st and _BLOCK_OPEN_RE.match(stripped):
+                extra = "    "
+            elif self._is_ladder and _LADDER_OPEN_RE.match(stripped):
+                extra = "  "
             super().keyPressEvent(event)
             self.insertPlainText(indent + extra)
             return
 
         super().keyPressEvent(event)
 
-        if self._is_st:
+        if self.is_language_mode:
             text = event.text()
             if text and _IDENT_CHARS_RE.match(text):
                 self._show_completer(force=False)

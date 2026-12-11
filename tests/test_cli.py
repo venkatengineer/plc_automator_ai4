@@ -158,3 +158,81 @@ END_PROGRAM
     rc = main(["build", "--project", str(proj_dir), "--json"])
     assert rc == EXIT_VALIDATION_ERROR
     capsys.readouterr()
+
+
+def test_cli_mixed_st_and_ladder_check_build_and_export(tmp_path: Path, capsys) -> None:
+    proj_dir = tmp_path / "MixedLine"
+    assert main(["init", "MixedLine", "--dir", str(proj_dir), "--json"]) == EXIT_OK
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "program",
+                "add",
+                "Interlock",
+                "--format",
+                "ldsl",
+                "--project",
+                str(proj_dir),
+                "--json",
+            ]
+        )
+        == EXIT_OK
+    )
+    capsys.readouterr()
+
+    ldsl_path = proj_dir / "programs" / "interlock.ldsl"
+    ldsl_path.write_text(
+        """PROGRAM Interlock
+NETWORK 0 "Latch"
+  BRANCH {
+    | NO StartBtn
+    | NO RunLatch
+  }
+  NC EStop
+  OUT RunLatch
+END_PROGRAM
+""",
+        encoding="utf-8",
+    )
+
+    rc = main(["check", "--project", str(proj_dir), "--json"])
+    assert rc == EXIT_OK
+    check_out = json.loads(capsys.readouterr().out)
+    assert check_out["syntax_checked"] is True
+    assert check_out["hardware_verified"] is False
+    assert check_out["engineering_review_required"] is True
+
+    rc = main(["build", "--project", str(proj_dir), "--json"])
+    assert rc == EXIT_OK
+    capsys.readouterr()
+    ir_data = json.loads((proj_dir / "build" / "project_ir.json").read_text(encoding="utf-8"))
+    assert len(ir_data["programs"]) == 2
+    assert ir_data["programs"][1]["source_language"] == "ladder_dsl"
+    assert ir_data["programs"][1]["networks"][0]["elements"][0]["element_type"] == "branch"
+
+    manifest = json.loads((proj_dir / "build" / "build_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["executable_plc_code"] is False
+    assert manifest["ispsoft_native"] is False
+
+    # Invalid Ladder DSL returns exit code 1 with file/line/column
+    ldsl_path.write_text(
+        """PROGRAM Interlock
+NETWORK 0 "Invalid Coil"
+  OUT Y0
+  NO X1
+END_PROGRAM
+""",
+        encoding="utf-8",
+    )
+    rc = main(["check", "--project", str(proj_dir), "--json"])
+    assert rc == EXIT_VALIDATION_ERROR
+    err_out = json.loads(capsys.readouterr().out)
+    assert err_out["syntax_checked"] is False
+    syn_errors = [
+        d for d in err_out["diagnostics"] if d["severity"] == "error" and d["category"] == "syntax"
+    ]
+    assert syn_errors[0]["file"] == "programs/interlock.ldsl"
+    assert syn_errors[0]["line"] == 4
+    assert syn_errors[0]["column"] is not None

@@ -6,12 +6,13 @@
 src/deltaforge/
 ├── models/       # Pure dataclasses & JSON serialization (IR, ProjectConfig, Diagnostics)
 ├── st/           # IEC 61131-3 ST Lark grammar, AST nodes, parser, and ST-to-IR lowering
+├── ladder/       # Ladder Logic DSL (.ldsl) Lark grammar, AST, topology validator, and IR lowering
 ├── hardware/     # Delta PLC profiles (UNKNOWN default + DVP/AS/AH placeholders)
 ├── project/      # Workspace creation, loading, saving, AGENTS.md & starter templates
-├── validation/   # Structural, ST syntax, schema, hardware-target, and safety diagnostics
+├── validation/   # Structural, ST/Ladder syntax, schema, hardware-target, and safety diagnostics
 ├── export/       # Shared ProjectIR build & clearly labelled source bundle export
 ├── cli/          # CLI entrypoint sharing backend with the desktop IDE
-└── ui/           # PySide6 desktop IDE (Explorer, ST CodeEditor, Device Browser, Diagnostics)
+└── ui/           # PySide6 desktop IDE (Explorer, ST/Ladder CodeEditor, Device Browser, Diagnostics)
 ```
 
 ## Design Principles

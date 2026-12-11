@@ -63,7 +63,15 @@ Exit codes:
   - Control flow: `IF/THEN/ELSIF/ELSE/END_IF`, `CASE ... OF ... ELSE ... END_CASE`, `FOR ... TO ... BY ... DO ... END_FOR`, `WHILE ... DO ... END_WHILE`, `REPEAT ... UNTIL ... END_REPEAT`
   - Comments: `(* ... *)` and `// ...`
   - Unsupported in Milestone 2 (explicitly rejected): `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`, `VAR_GLOBAL`, `FUNCTION`, `FUNCTION_BLOCK`, `ARRAY`, `STRUCT`, `TYPE`, `POINTER`, `REF_TO`, direct addressing (`%IX0.0`).
-- **Ladder Logic DSL (`.ldsl`):** Text-based Ladder DSL files belong in `programs/` and must be registered in `project.json` (parser scheduled for Milestone 3).
+- **Ladder Logic DSL (`.ldsl`):** Supported Milestone 3 syntax (see `docs/LADDER_DSL.md`):
+  - `PROGRAM ... END_PROGRAM` with ordered `NETWORK <index> ["<label>"]` blocks
+  - Contacts: `NO <operand>`, `NC <operand>`
+  - Series connections and parallel/nested `BRANCH {{ | ... | ... }}` blocks (minimum 2 non-empty paths)
+  - Coils: `OUT <operand>`, `SET <operand>`, `RESET <operand>` (must follow contacts/input branches)
+  - Timers/Counters: `TON`/`TOF <dev> PRESET <val>`, `CTU`/`CTD <dev> PRESET <val> [RESET_ON <op>]`
+  - Instruction placeholders: `INSTR <MNEMONIC> [<arg> ...]`
+  - Comments: `# ...` and `// ...`
+  - Hardware-dependent devices, timers, counters, and `INSTR` placeholders are marked unverified until Milestone 5 CPU profiles are verified.
 - **Variables (`variables/symbols.json`):** Declare symbolic variables and optional device bindings cleanly in JSON.
 
 ## 5. Hardware & Instruction Restrictions
@@ -119,7 +127,9 @@ def render_starter_ldsl(program_name: str = "MainLadder") -> str:
     """Return a clean Ladder Logic DSL starter file."""
     return f"""# Program: {program_name}
 # Format: DeltaForge Ladder DSL (.ldsl)
-# Note: Full Ladder DSL parser and IR lowering are scheduled for Milestone 3.
+# Note: Verify hardware target and I/O mapping before physical deployment.
 
 PROGRAM {program_name}
+
+END_PROGRAM
 """

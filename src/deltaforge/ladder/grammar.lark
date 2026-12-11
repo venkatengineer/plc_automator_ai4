@@ -1,0 +1,64 @@
+// DeltaForge Ladder Logic DSL (.ldsl) Grammar (Milestone 3)
+
+start: program
+
+program: KW_PROGRAM OPERAND network* KW_END_PROGRAM
+
+network: KW_NETWORK INT_LIT STRING_LIT? rung_item*
+
+?rung_item: contact
+          | coil
+          | timer
+          | counter
+          | instruction
+          | branch
+
+contact: contact_kind OPERAND
+contact_kind: KW_NO | KW_NC
+
+coil: coil_kind OPERAND
+coil_kind: KW_OUT | KW_SET | KW_RESET
+
+timer: timer_kind OPERAND KW_PRESET preset_val
+timer_kind: KW_TON | KW_TOF
+
+counter: counter_kind OPERAND KW_PRESET preset_val (KW_RESET_ON OPERAND)?
+counter_kind: KW_CTU | KW_CTD
+
+instruction: KW_INSTR OPERAND instr_arg*
+?instr_arg: INT_LIT | OPERAND
+
+?preset_val: INT_LIT | OPERAND
+
+branch: KW_BRANCH "{" branch_leg* "}"
+branch_leg: "|" rung_item*
+
+// Keywords (case-insensitive, word-bounded, higher priority than OPERAND)
+KW_PROGRAM.2: /\bPROGRAM\b/i
+KW_END_PROGRAM.2: /\bEND_PROGRAM\b/i
+KW_NETWORK.2: /\bNETWORK\b/i
+KW_BRANCH.2: /\bBRANCH\b/i
+KW_NO.2: /\bNO\b/i
+KW_NC.2: /\bNC\b/i
+KW_OUT.2: /\bOUT\b/i
+KW_SET.2: /\bSET\b/i
+KW_RESET.2: /\bRESET\b/i
+KW_TON.2: /\bTON\b/i
+KW_TOF.2: /\bTOF\b/i
+KW_CTU.2: /\bCTU\b/i
+KW_CTD.2: /\bCTD\b/i
+KW_PRESET.2: /\bPRESET\b/i
+KW_RESET_ON.2: /\bRESET_ON\b/i
+KW_INSTR.2: /\bINSTR\b/i
+
+INT_LIT.2: /\d+/
+STRING_LIT.2: /"(?:[^"\\]|\\.)*"/
+OPERAND: /[A-Za-z_][A-Za-z0-9_]*(?:\.[0-9]+)?/
+
+HASH_COMMENT: /#[^\r\n]*/
+SLASH_COMMENT: /\/\/[^\r\n]*/
+WS: /[ \t\r\n]+/
+
+%ignore WS
+%ignore HASH_COMMENT
+%ignore SLASH_COMMENT

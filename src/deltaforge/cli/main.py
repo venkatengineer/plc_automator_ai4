@@ -193,7 +193,10 @@ def _cmd_build(args: argparse.Namespace, exporter: SourceExporter) -> int:
     result = exporter.build_project(args.project, write_reports=True)
     lines = _format_report_lines(result.report)
     if result.success and result.ir_path:
-        lines.insert(0, f"Build succeeded -> {result.ir_path}")
+        lines.insert(
+            0,
+            f"IR build succeeded (intermediate representation only; not executable PLC code) -> {result.ir_path}",
+        )
     else:
         lines.insert(0, "Build failed due to validation errors.")
     _emit(result.to_dict(), args.json, lines)

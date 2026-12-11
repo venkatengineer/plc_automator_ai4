@@ -6,6 +6,18 @@ import json
 from pathlib import Path
 
 from deltaforge.hardware.profiles import HardwareRegistry, get_default_registry
+from deltaforge.ladder.ast_nodes import (
+    BranchNode,
+    CoilNode,
+    ContactNode,
+    CounterNode,
+    InstructionNode,
+    LadderNode,
+    LadderProgramNode,
+    TimerNode,
+)
+from deltaforge.ladder.lowering import is_explicit_device_address
+from deltaforge.ladder.parser import LadderParser
 from deltaforge.models.diagnostics import (
     Diagnostic,
     DiagnosticCategory,
@@ -29,10 +41,12 @@ class ValidationEngine:
         manager: ProjectManager | None = None,
         registry: HardwareRegistry | None = None,
         st_parser: STParser | None = None,
+        ladder_parser: LadderParser | None = None,
     ) -> None:
         self._registry = registry or get_default_registry()
         self._manager = manager or ProjectManager(registry=self._registry)
         self._st_parser = st_parser or STParser()
+        self._ladder_parser = ladder_parser or LadderParser()
 
     def validate_project(
         self,
@@ -104,14 +118,16 @@ class ValidationEngine:
                 )
             )
 
-        # 2. Program files, ST syntax parsing, and execution order checks
-        syntax_checked = self._check_programs(root, config, diagnostics)
+        # 2. Program files, ST/Ladder syntax parsing, and execution order checks
+        syntax_checked, hw_refs = self._check_programs(root, config, diagnostics)
 
         # 3. Variable symbol files checks
         declared_vars = self._check_variable_files(root, config, diagnostics)
 
         # 4. Hardware target compatibility checks (strictly separated from syntax)
-        hardware_verified = self._check_hardware(config, declared_vars, diagnostics)
+        hardware_verified = self._check_hardware(
+            config, declared_vars, hw_refs, diagnostics
+        )
 
         # 5. Safety & engineering review requirement
         diagnostics.append(
@@ -167,7 +183,7 @@ class ValidationEngine:
 
     def _check_programs(
         self, root: Path, config: ProjectConfig, diagnostics: list[Diagnostic]
-    ) -> bool:
+    ) -> tuple[bool, list[tuple[str, str, int]]]:
         if not config.programs:
             diagnostics.append(
                 Diagnostic(
@@ -178,13 +194,15 @@ class ValidationEngine:
                     file="project.json",
                 )
             )
-            return False
+            return False, []
 
         seen_names: set[str] = set()
         seen_orders: set[int] = set()
         st_parsed_ok = 0
         st_errors = 0
-        has_ldsl = False
+        ldsl_parsed_ok = 0
+        ldsl_errors = 0
+        hw_refs: list[tuple[str, str, int]] = []
 
         for prog in config.programs:
             lower_name = prog.name.lower()
@@ -255,6 +273,8 @@ class ValidationEngine:
                 )
                 if prog.format == ProgramFormat.ST:
                     st_errors += 1
+                else:
+                    ldsl_errors += 1
                 continue
 
             try:
@@ -271,6 +291,8 @@ class ValidationEngine:
                 )
                 if prog.format == ProgramFormat.ST:
                     st_errors += 1
+                else:
+                    ldsl_errors += 1
                 continue
 
             if prog.format == ProgramFormat.ST:
@@ -281,45 +303,81 @@ class ValidationEngine:
                 else:
                     st_errors += 1
             else:
-                has_ldsl = True
-                if not text.strip():
-                    diagnostics.append(
-                        Diagnostic(
-                            code="DF-SYN-002",
-                            message=f"Program file '{prog.path}' is empty.",
-                            severity=Severity.WARNING,
-                            category=DiagnosticCategory.SYNTAX,
-                            file=prog.path,
-                        )
+                ld_result = self._ladder_parser.parse(text, file_path=prog.path)
+                diagnostics.extend(ld_result.diagnostics)
+                if ld_result.success and ld_result.program is not None:
+                    ldsl_parsed_ok += 1
+                    hw_refs.extend(
+                        self._collect_ladder_hw_refs(ld_result.program, prog.path)
                     )
+                else:
+                    ldsl_errors += 1
 
-        if st_parsed_ok > 0 and st_errors == 0:
+        total_ok = st_parsed_ok + ldsl_parsed_ok
+        total_err = st_errors + ldsl_errors
+        if total_ok > 0 and total_err == 0:
             diagnostics.append(
                 Diagnostic(
                     code="DF-SYN-010",
                     message=(
-                        f"Parsed {st_parsed_ok} Structured Text program(s) successfully "
-                        "(syntax validated; hardware compatibility checked separately)."
+                        f"Parsed {st_parsed_ok} Structured Text and {ldsl_parsed_ok} "
+                        "Ladder DSL program(s) successfully (syntax validated only; "
+                        "hardware compatibility and PLC compilation are separate)."
                     ),
                     severity=Severity.INFO,
                     category=DiagnosticCategory.SYNTAX,
                 )
             )
 
-        if has_ldsl:
-            diagnostics.append(
-                Diagnostic(
-                    code="DF-SYN-000",
-                    message=(
-                        "Ladder Logic DSL (.ldsl) grammar parsing is scheduled for "
-                        "Milestone 3; .ldsl files were checked for readability only."
-                    ),
-                    severity=Severity.INFO,
-                    category=DiagnosticCategory.SYNTAX,
-                )
-            )
+        return (total_ok > 0 and total_err == 0), hw_refs
 
-        return st_parsed_ok > 0 and st_errors == 0 and not has_ldsl
+    def _collect_ladder_hw_refs(
+        self, program: LadderProgramNode, file_path: str
+    ) -> list[tuple[str, str, int]]:
+        refs: list[tuple[str, str, int]] = []
+
+        def _walk(nodes: list[LadderNode]) -> None:
+            for node in nodes:
+                if isinstance(node, (ContactNode, CoilNode)):
+                    if is_explicit_device_address(node.operand):
+                        refs.append(
+                            (
+                                file_path,
+                                f"device address '{node.operand}'",
+                                node.span.line,
+                            )
+                        )
+                elif isinstance(node, TimerNode):
+                    refs.append(
+                        (
+                            file_path,
+                            f"timer '{node.timer_type} {node.device}'",
+                            node.span.line,
+                        )
+                    )
+                elif isinstance(node, CounterNode):
+                    refs.append(
+                        (
+                            file_path,
+                            f"counter '{node.counter_type} {node.device}'",
+                            node.span.line,
+                        )
+                    )
+                elif isinstance(node, InstructionNode):
+                    refs.append(
+                        (
+                            file_path,
+                            f"instruction '{node.mnemonic}'",
+                            node.span.line,
+                        )
+                    )
+                elif isinstance(node, BranchNode):
+                    for leg in node.legs:
+                        _walk(leg.elements)
+
+        for net in program.networks:
+            _walk(net.elements)
+        return refs
 
     def _check_variable_files(
         self, root: Path, config: ProjectConfig, diagnostics: list[Diagnostic]
@@ -400,6 +458,7 @@ class ValidationEngine:
         self,
         config: ProjectConfig,
         declared_vars: list[dict],
+        hw_refs: list[tuple[str, str, int]],
         diagnostics: list[Diagnostic],
     ) -> bool:
         try:
@@ -459,6 +518,28 @@ class ValidationEngine:
                         severity=Severity.WARNING,
                         category=DiagnosticCategory.HARDWARE,
                         file=var.get("file"),
+                    )
+                )
+
+        if hw_refs and (profile.is_unknown or not profile.profile_verified):
+            seen_desc: set[tuple[str, str]] = set()
+            for file_path, desc, line in hw_refs:
+                key = (file_path, desc)
+                if key in seen_desc:
+                    continue
+                seen_desc.add(key)
+                diagnostics.append(
+                    Diagnostic(
+                        code="DF-HW-004",
+                        message=(
+                            f"Hardware-dependent {desc} is unverified against target "
+                            f"'{profile.model}'."
+                        ),
+                        severity=Severity.WARNING,
+                        category=DiagnosticCategory.HARDWARE,
+                        file=file_path,
+                        line=line,
+                        hint="Verify device ranges and instruction support against target Delta CPU documentation (Milestone 5).",
                     )
                 )
 

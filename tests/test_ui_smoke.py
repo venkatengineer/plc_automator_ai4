@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
+from deltaforge.models.project import ProgramFormat
 from deltaforge.project.manager import ProjectManager
 from deltaforge.ui.main_window import DeltaForgeMainWindow
 
@@ -62,5 +63,26 @@ def test_ide_opens_project_edits_validates_and_builds(tmp_path: Path) -> None:
         cursor = editor.textCursor()
         assert cursor.blockNumber() + 1 == 5
         assert cursor.columnNumber() + 1 == 6
+
+        # Verify file-type-aware Ladder DSL mode in CodeEditor
+        manager.add_program(proj_dir, "LadderCell", ProgramFormat.LADDER_DSL)
+        ldsl_file = proj_dir / "programs" / "laddercell.ldsl"
+        ldsl_file.write_text(
+            "PROGRAM LadderCell\nNETWORK 0\n  OUT Y0\n  NO X1\nEND_PROGRAM\n",
+            encoding="utf-8",
+        )
+        window.open_file(ldsl_file)
+        ld_editor = window.current_editor()
+        assert ld_editor is not None
+        assert ld_editor.is_ladder_mode is True
+        assert ld_editor.is_st_mode is False
+        ld_words = set(ld_editor.completion_words())
+        assert {"NETWORK", "BRANCH", "RESET", "ConveyorRun"}.issubset(ld_words)
+        assert any(d.code == "DF-SYN-106" for d in ld_editor.diagnostics())
+
+        window._open_diagnostic_location("programs/laddercell.ldsl", 4, 3)
+        ld_cursor = ld_editor.textCursor()
+        assert ld_cursor.blockNumber() + 1 == 4
+        assert ld_cursor.columnNumber() + 1 == 3
     finally:
         window.close()

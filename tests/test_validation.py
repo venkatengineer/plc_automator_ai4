@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from deltaforge.models.diagnostics import DiagnosticCategory, Severity
+from deltaforge.models.project import ProgramFormat
 from deltaforge.project.manager import ProjectManager
 from deltaforge.validation.engine import ValidationEngine
 
@@ -94,3 +95,34 @@ def test_physical_device_binding_under_unknown_hardware_warns(tmp_path: Path) ->
         if d.category == DiagnosticCategory.HARDWARE and d.code == "DF-HW-003"
     ]
     assert len(hw_warnings) == 1
+
+
+def test_mixed_st_and_ladder_project_validates_syntax_and_flags_hw_refs(
+    tmp_path: Path,
+) -> None:
+    manager = ProjectManager()
+    validator = ValidationEngine(manager=manager)
+    proj = tmp_path / "MixedProj"
+    manager.init_project(proj, name="MixedProj")
+    manager.add_program(proj, "LadderRungs", ProgramFormat.LADDER_DSL)
+
+    (proj / "programs" / "ladderrungs.ldsl").write_text(
+        """PROGRAM LadderRungs
+NETWORK 0 "Motor"
+  NO X0
+  TON T0 PRESET 20
+  OUT Y0
+END_PROGRAM
+""",
+        encoding="utf-8",
+    )
+
+    report = validator.validate_project(proj)
+    assert report.is_valid is True
+    assert report.syntax_checked is True
+    assert report.hardware_verified is False
+    assert report.engineering_review_required is True
+    hw_codes = [
+        d for d in report.diagnostics if d.category == DiagnosticCategory.HARDWARE
+    ]
+    assert any(d.code == "DF-HW-004" for d in hw_codes)
